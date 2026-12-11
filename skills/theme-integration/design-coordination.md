@@ -164,6 +164,9 @@ UX:
   - Optional ADDITIONAL-LOCATION toggle(s); the first `decorationsIncluded` are free, extras add
     extra-location setup plus run.
   - Optional "Pantone (PMS) match" count: flat per color, per order.
+  - Optional PRODUCTION TIME choice, only when the decoration has rushOptions: "Standard" pre-selected, then
+    one entry per option with its own turnaround (from the supplier's charge description, not one shared
+    rush lead time) and its per-piece price at the current quantity.
   - Quantity input drives the per-unit terms.
   - LIVE PRICE BREAKDOWN panel itemizing each charge (label, qty basis, line total) and a grand total,
     updating as the customer changes colors, locations or qty.
@@ -174,6 +177,8 @@ STATES:
   3. Method with all charges: full breakdown.
   4. Empty or unenriched product (no *VariantId fields): render the selector as info-only, no pricing.
   5. Quantity crosses a run-charge tier boundary (for example 143 to 144): per-unit price drops, breakdown re-totals.
+  6. Decoration with two rush options ("72 Hr Rush", "48 Hr Rush"), one picked: a per-piece rush row in the
+     breakdown. Decoration without rushOptions: no production-time choice at all.
 
 COPY:
   - Prices are in cents in the data; ALWAYS render as money ($0.85, not 85).

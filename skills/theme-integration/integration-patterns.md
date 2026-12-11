@@ -391,8 +391,9 @@ The values end up as `properties[Location]` and `properties[Decoration]` on cart
 
 When PromoSync's **Location Decorations Enrichment** job has run, each decoration entry carries `*VariantId`
 GIDs pointing at canonical decoration-product variants. The theme follows them to compute setup, run,
-extra-color, extra-location and PMS charges and adds one cart line per applicable charge. Full model and
-field reference: `decoration-pricing.md`. Below is the JS skeleton.
+extra-color, extra-location and PMS charges and adds one cart line per applicable charge. On stores with
+rush turned on, decorations can also carry `rushOptions` for an optional per-piece rush charge. Full model
+and field reference: `decoration-pricing.md`. Below is the JS skeleton.
 
 **The shipped `location-decorations` block does not do this**; it's custom code. Run charges use the
 variant's `psrestful.part_price_array` (integer cents) and setup tiers use `psrestful.setup_tier_array`; the
@@ -505,7 +506,7 @@ run charges get one line per extra color or location at the product quantity, ke
 `_promosync_unit` (Shopify merges lines whose variant and properties are identical).
 
 ```js
-async function addDecoratedToCart({ physicalVariantId, dec, prices, qty, extrasColors, extrasLocs, pmsColors, selection }) {
+async function addDecoratedToCart({ physicalVariantId, dec, prices, qty, extrasColors, extrasLocs, pmsColors, rushOption, selection }) {
   const link = (charge, extra) => ({
     _promosync_parent: physicalVariantId,
     _promosync_charge: charge,
@@ -525,6 +526,11 @@ async function addDecoratedToCart({ physicalVariantId, dec, prices, qty, extrasC
   push('extraLocationSetupVariantId', extrasLocs, link('extra_location_setup'));
   for (let n = 1; n <= extrasLocs; n++) push('extraLocationRunVariantId', qty, link('extra_location_run', n + 1));
   push('pmsMatchVariantId', pmsColors, link('pms_match'));
+  if (rushOption) {                                        // {name, variantId} from dec.rushOptions, or null
+    items[0].properties = { ...items[0].properties, Rush: rushOption.name };
+    items.push({ id: numericId(rushOption.variantId), quantity: qty,   // per piece, like the run charge
+                 properties: { ...link('rush'), _promosync_option: rushOption.name } });
+  }
 
   await fetch('/cart/add.js', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -538,7 +544,8 @@ Function discounts the run-charge line to its tier (the run-charge variant carri
 any Shopify plan. With it off, checkout charges the run-charge variant's headline (qty-1) price and the
 merchant reconciles at order time. Setup tiers (`setup_tier_array`) are display-only at checkout: a discount
 can only lower a price, so a multi-color setup is charged at the one-color price unless the merchant uses a
-draft order or adjusts the order. The flat charges are charged correctly by quantity. Details in
+draft order or adjusts the order. The flat charges are charged correctly by quantity. A rush line is
+discounted like a run-charge line: its variant carries `part_price_array`. Details in
 `decoration-pricing.md`, section 6.
 
 ### Keep charge lines in step with the product line
@@ -549,7 +556,7 @@ cart page's quantity change for product lines, then update or remove the childre
 
 ```js
 // Charge kinds that follow the product quantity; the rest are flat and keep their own quantity.
-const PER_UNIT = new Set(['run_charge', 'extra_color_run', 'extra_location_run']);
+const PER_UNIT = new Set(['run_charge', 'extra_color_run', 'extra_location_run', 'rush']);
 
 async function syncChargeLines(parentVariantId, newQty) {
   const cart = await (await fetch('/cart.js')).json();
@@ -582,7 +589,7 @@ to change a charge is through the product line:
 ```liquid
 {%- if item.properties._promosync_parent -%}
   <li class="cart-item cart-item--charge">
-    <span class="cart-item__name">{{ item.product.title }}</span>
+    <span class="cart-item__name">{{ item.product.title }}{% if item.properties._promosync_option %}: {{ item.properties._promosync_option | escape }}{% endif %}</span>
     <span class="cart-item__qty">{{ item.quantity }} × {{ item.original_price | money }}</span>
   </li>
 {%- else -%}
@@ -592,6 +599,135 @@ to change a charge is through the product line:
 
 `item.properties._promosync_parent` is readable in Liquid even though the underscore hides the property from
 Dawn's default property list and from checkout.
+
+### Rush options
+
+Only on stores where PromoSync support has turned rush on, and only on decorations whose `rushOptions` key
+is present. Model and rules: `decoration-pricing.md`, section 8. Render the choice from `rushOptions`, never
+from the Rush product's variants, and take each option's turnaround from its own charge in
+`ppc_decorations` when the product has it, not from `rushLeadTime`.
+
+```liquid
+{%- liquid
+  assign locs = product.metafields.psrestful.location_decorations.value
+  assign ppc = product.metafields.psrestful.ppc_decorations.value
+-%}
+{%- for loc in locs -%}
+  {%- for dec in loc.decorations -%}
+    {%- if dec.rushOptions.size > 0 -%}
+      {%- assign group = 'rush-' | append: loc.locationId | append: '-' | append: dec.decorationId -%}
+      <fieldset class="rush-choice" data-location-id="{{ loc.locationId }}" data-decoration-id="{{ dec.decorationId }}">
+        <legend>Production time</legend>
+        <label><input type="radio" name="{{ group }}" value="" checked> Standard</label>
+        {%- for option in dec.rushOptions -%}
+          {%- comment -%} The option's own turnaround: the ppc_decorations charge with the same name {%- endcomment -%}
+          {%- assign option_name = option.name | strip -%}
+          {%- assign note = '' -%}
+          {%- for ploc in ppc.locations -%}
+            {%- if ploc.locationId == loc.locationId -%}
+              {%- for pdec in ploc.decorations -%}
+                {%- if pdec.decorationId == dec.decorationId -%}
+                  {%- for charge in pdec.charges -%}
+                    {%- assign charge_name = charge.chargeName | strip -%}
+                    {%- if charge_name == option_name -%}{%- assign note = charge.chargeDescription -%}{%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+              {%- endfor -%}
+            {%- endif -%}
+          {%- endfor -%}
+          <label>
+            <input type="radio" name="{{ group }}" value="{{ option.variantId }}" data-rush-name="{{ option.name | escape }}">
+            {{ option.name }}
+            {%- if note != blank %} <span class="rush-choice__note">{{ note | escape }}</span>{% endif %}
+            <span class="rush-choice__price" data-rush-price></span>
+          </label>
+        {%- endfor -%}
+      </fieldset>
+    {%- endif -%}
+  {%- endfor -%}
+{%- endfor -%}
+```
+
+Show only the fieldset for the decoration the shopper picked. Rush variants carry the storefront-readable
+`psrestful.part_price_array`, so JS prices each option from its tiers, with the same `sf()` client and
+`tierPriceCents()` as above:
+
+```js
+async function rushLadder(variantGid) {
+  const data = await sf(`
+    query ($id: ID!) {
+      node(id: $id) { ... on ProductVariant {
+        price { amount }
+        partPrices: metafield(namespace: "psrestful", key: "part_price_array") { value }
+      } }
+    }`, { id: variantGid });
+  const v = data?.node;
+  if (!v) return null;                                  // variant not readable: don't offer the option
+  return v.partPrices ? JSON.parse(v.partPrices.value)
+                      : [{ quantityMin: 1, price: Math.round(parseFloat(v.price.amount) * 100) }];
+}
+
+async function priceRushChoices(qty, formatCents) {    // formatCents: the store-currency formatter above
+  for (const input of document.querySelectorAll('.rush-choice input[data-rush-name]')) {
+    const ladder = input.dataset.ladder ? JSON.parse(input.dataset.ladder) : await rushLadder(input.value);
+    if (!ladder) { input.closest('label').remove(); continue; }
+    input.dataset.ladder = JSON.stringify(ladder);
+    input.closest('label').querySelector('[data-rush-price]').textContent =
+      `+${formatCents(tierPriceCents(ladder, qty))} per piece`;
+  }
+}
+
+// The picked option, or null for the standard turnaround. Pass it to addDecoratedToCart.
+function chosenRushOption(fieldset) {
+  const input = fieldset && fieldset.querySelector('input:checked[data-rush-name]');
+  return input ? { name: input.dataset.rushName, variantId: input.value } : null;
+}
+```
+
+Re-run `priceRushChoices` when the quantity changes (with the tier quantity from "Match the store's volume
+pricing mode"). Tier cents are in the store's base currency; see "Currency" for multi-currency stores.
+
+### Decoration details from `ppc_decorations` (display only)
+
+`psrestful.ppc_decorations` is opt-in and Liquid only, so check for it and render server-side. It holds the
+supplier's List prices as decimal strings in the supplier's currency (`ppc.currency`), which can differ from
+the store's. Use it for what the shopper reads; the cart charges the charge variants from
+`location_decorations`. Shape and rules: `metafields.md`, "`ppc_decorations` (product)".
+
+```liquid
+{%- assign ppc = product.metafields.psrestful.ppc_decorations.value -%}
+{%- if ppc and ppc.locations.size > 0 -%}
+  {%- for loc in ppc.locations -%}
+    {%- for dec in loc.decorations -%}
+      <details class="decoration-details">
+        <summary>{{ loc.locationName | strip }}: {{ dec.decorationName }}</summary>
+        {%- if dec.decorationWidth and dec.decorationHeight -%}
+          <p>Imprint area: {{ dec.decorationWidth }} x {{ dec.decorationHeight }}</p>
+        {%- endif -%}
+        {%- if dec.leadTime -%}<p>Production time: {{ dec.leadTime }} days</p>{%- endif -%}
+        <ul>
+          {%- for charge in dec.charges -%}
+            <li>
+              {{ charge.chargeName }}
+              {%- if charge.chargeDescription != blank %}: {{ charge.chargeDescription | escape }}{% endif %}
+              {%- comment -%} List prices in the supplier's currency, for reference {%- endcomment -%}
+              {%- for tier in charge.prices -%}
+                <br>{{ tier.xMinQty }}+ pieces: {{ tier.price }} {{ ppc.currency }}
+              {%- endfor -%}
+            </li>
+          {%- endfor -%}
+        </ul>
+      </details>
+    {%- endfor -%}
+  {%- endfor -%}
+{%- endif -%}
+```
+
+- `decorationWidth` and `decorationHeight` are strings with no unit of their own, and `decorationUom` is not
+  their unit (it can be `Colors`). Confirm the supplier's unit before printing one next to them.
+- Charge names and descriptions are the supplier's own words, written for distributors as often as for
+  shoppers. Skim a few products per supplier before showing them, the same caution as `marketing_points`.
+- Don't print `rushLeadTime` as the turnaround of every rush option; see "Rush options".
 
 ---
 

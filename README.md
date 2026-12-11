@@ -56,7 +56,7 @@ or open `/plugin`, go to Installed, and choose Update now. The Marketplaces tab 
 | `metafields.md` | Every PromoSync metafield: namespace, key, type, JSON shape |
 | `theme-blocks.md` | The theme app blocks and the volume-pricing Shopify Function |
 | `integration-patterns.md` | Liquid and JS snippets for product page, cart, and variant switching |
-| `decoration-pricing.md` | Pricing decorations from the enriched `location_decorations` metafield |
+| `decoration-pricing.md` | Pricing decorations from the enriched `location_decorations` metafield, including optional rush production |
 | `notifications.md` | What each PromoSync result email means and who fixes it |
 | `theme-workflow.md` | Choosing a theme for promotional products, setting up the store, Shopify CLI, and GitHub version control |
 | `design-coordination.md` | Design briefs and mockup hand-off with the Shopify Dev MCP and design tools |

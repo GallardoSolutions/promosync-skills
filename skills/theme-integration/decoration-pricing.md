@@ -1,8 +1,8 @@
 # PromoSync Decoration Pricing (enriched `location_decorations`)
 
 How to turn PromoSync's decoration data into real prices on the storefront: setup fees, run charges,
-extra-color and extra-location surcharges (each split into a one-time *setup* and a per-unit *run*), and
-PMS-match upcharges, then add the right cart lines.
+extra-color and extra-location surcharges (each split into a one-time *setup* and a per-unit *run*),
+PMS-match upcharges and optional rush production, then add the right cart lines.
 
 Read it whenever a theme needs to **price** a decorated product, not just list the available locations and
 methods.
@@ -93,6 +93,11 @@ const KIND_HANDLE_SUFFIX = {
 Canonical-product vendor is always `PromoSync`; tags are `[<kind>, promosync_decoration]`. Variant SKU is
 deterministic: `{method_slug}-{charge_kind}-{pricing_hash}` (for example `screen-print-run_charge-a1b2c3d4`).
 
+**Rush, a ninth kind on some stores.** On stores where PromoSync support has turned rush on, the same run
+also builds a `<Method> Rush` product (`charge_kind` `rush`, handle suffix `-rush`, product type `Rush`) for
+each method with rush options. Rush has no `*VariantId` field: decorations point at it through
+`rushOptions`. See section 8.
+
 ---
 
 ## 3. The enriched `location_decorations` metafield
@@ -174,6 +179,7 @@ the `*VariantId` fields to it and does not create a new metafield.
 | `extraLocationSetupVariantId` | One-time charge per additional imprint location. Absent if none. |
 | `extraLocationRunVariantId` | Per-unit charge per additional imprint location. Absent if none. |
 | `pmsMatchVariantId` | Per Pantone-matched color, per order. Absent if none. |
+| `rushOptions` | Opt-in. `[{name, variantId}]`: the optional rush options for this method on this product, each a per-piece Rush variant with tiers. Absent when there are none. See section 8. |
 
 **Key rule:** an **absent `*VariantId` means "this charge doesn't apply"**, not "missing data". If
 `extraColorRunVariantId` is absent, the supplier has no per-unit extra-color charge for this method; don't
@@ -207,6 +213,9 @@ else:
     else:
         do not charge this kind                     # supplier doesn't offer it and no default
 ```
+
+Rush is the exception: the Rush product's `default_variant_id` is **not** a fallback. A decoration without
+`rushOptions` has no rush to offer.
 
 `default_variant_id` is auto-picked by PromoSync as the pricing class shared by the most products across the
 chosen suppliers; the merchant can pin a different class in PromoSync. It rarely changes, so **cache the
@@ -327,6 +336,7 @@ decoration_total =
   + extra_color_setup_total    + extra_color_run_total
   + extra_location_setup_total + extra_location_run_total
   + pms_match_total
+  + rush_total                      (only when the shopper picked a rush option; section 8)
 ```
 
 If `priceIncludes == true` for the chosen decoration, **skip the setup and run terms** (the base price already
@@ -370,6 +380,7 @@ every charge line carries properties that tie it to the product line it belongs 
 | Extra location setup | `extras_locations` | One line |
 | Extra location run | `qty`, **one line per extra location** | `_promosync_unit` = 2, 3, … |
 | PMS match | `pms_colors` | One line |
+| Rush (optional) | `qty` | Only when the shopper picked an option from `rushOptions`; section 8 |
 
 **Line properties on every charge line.** Shopify has no native parent-child link between cart lines, so the
 theme has to carry one:
@@ -422,6 +433,10 @@ await fetch('/cart/add.js', {
   checkout cannot charge the two-color or three-color tier. Show the right amount in the cart and tell the
   merchant that multi-color setups need a draft order or an adjustment at order processing.
 - **Setup fee, extra setups, extra runs, PMS match:** flat per-unit prices, charged correctly by quantity.
+- **Rush:** the same as a run charge. The Rush variant's price is its smallest-quantity tier and it carries
+  `psrestful.part_price_array`, so with Volume Pricing on the Function discounts the rush line to its tier.
+  The Function has no rush-specific logic; it treats every line whose variant has `part_price_array` the
+  same way.
 
 In **Combined by product** mode the Function sums quantities per product id, which for charge lines means per
 canonical charge product: two decorated products that share a run-charge variant get the tier for their
@@ -462,7 +477,129 @@ customer wants no PMS match, drop the `pmsMatchVariantId` line. Don't send zero-
 
 ---
 
-## 8. Cross-checking
+## 8. Rush decorations (opt-in)
+
+Some suppliers offer rush production for a decoration method: an optional per-piece charge for a shorter
+turnaround. FIEL is the first supplier that publishes rush options.
+
+### 8.1 Turning it on
+
+Rush is off by default. Ask PromoSync support to turn it on for the store. Then:
+
+1. **Create Decoration Products** (Decoration Listings card) builds a `<Method> Rush` product for each
+   method with rush options, for example "Dye Sublimation Rush" (handle `dye-sublimation-rush`, product
+   type `Rush`, `charge_kind` `rush`, tags `rush` and `promosync_decoration`).
+2. **Enrich Location Decorations** writes `rushOptions` on each decoration whose method has rush options
+   for that product.
+3. The theme offers the options and adds the one the shopper picks as a cart line.
+
+If rush is turned off later, the Rush products and `rushOptions` already in the store stay as they are.
+
+### 8.2 The data
+
+A Rush product has one variant per rush option and price schedule, named after the supplier's option
+("72 Hr Rush"). Like a run-charge variant, each is priced per piece, its `price` is the smallest-quantity
+tier, and its tiers are in `psrestful.part_price_array` (integer cents, store currency).
+
+Here is the FIEL tent kit `SU784-29` on a store that sells in CAD. Its decoration in `location_decorations`
+(variant ids are placeholders):
+
+```json
+{
+  "decorationId": 1,
+  "decorationName": "Dye Sublimation",
+  "setupFeeVariantId": "gid://shopify/ProductVariant/3001",
+  "rushOptions": [
+    {"name": "72 Hr Rush", "variantId": "gid://shopify/ProductVariant/3101"},
+    {"name": "48 Hr Rush", "variantId": "gid://shopify/ProductVariant/3102"}
+  ]
+}
+```
+
+The `psrestful.part_price_array` of the two "Dye Sublimation Rush" variants they point at, by option:
+
+```json
+{
+  "72 Hr Rush": [{"quantityMin":1,"price":59258},{"quantityMin":3,"price":56293},{"quantityMin":5,"price":55093},{"quantityMin":10,"price":53333}],
+  "48 Hr Rush": [{"quantityMin":1,"price":114813},{"quantityMin":3,"price":109068},{"quantityMin":5,"price":106743},{"quantityMin":10,"price":103333}]
+}
+```
+
+These match the List prices the supplier sends for the same charges in `ppc_decorations` (see
+`metafields.md`), in cents.
+
+### 8.3 Rules
+
+- **Render only what `rushOptions` lists.** No key means no rush for that decoration. An option whose
+  Rush variant doesn't exist in the store is left out of the list, never written as null, and the
+  enrichment results email reports it as a missing charge named after the option. If `ppc_decorations`
+  shows a rush-looking charge that `rushOptions` doesn't list, don't offer it: there is nothing to charge.
+- **Never list a Rush product's variants, and never link to the Rush product.** A Rush product holds one
+  variant per distinct rush price across the selected suppliers' catalogs, hundreds for some suppliers, and
+  each variant's name carries the option name, its first-tier price and a hash. None of that means anything
+  to a shopper. Always start from the decoration's `rushOptions`.
+- **No fallback.** The Rush product's `default_variant_id` is not used for rush.
+- **Rush is optional.** Start with no rush selected (the standard turnaround) and let the shopper opt in.
+- **One choice per decoration.** Offer the options as a single choice: none, or one of the listed options.
+  `rushOptions` sits on each decoration, so a product decorated at two locations can list rush at both. The
+  data doesn't say whether the supplier bills rush once per piece or once per decorated location. Ask the
+  merchant before charging it more than once per product line.
+
+### 8.4 Turnaround: don't use `rushLeadTime` for every option
+
+`ppc_decorations` has one `leadTime` and one `rushLeadTime` per decoration, while a supplier can offer
+several rush options. In the FIEL example, `leadTime` is 5 and `rushLeadTime` is 3: right for "72 Hr
+Rush", wrong for "48 Hr Rush", which ships in 2.
+
+Show each option's own turnaround:
+
+1. `rushOptions[].name` is the supplier's charge name, so find the charge in `ppc_decorations` (same
+   `locationId` and `decorationId`) whose trimmed `chargeName` equals it, and show its `chargeDescription`
+   ("Per piece, optional. 2 business days instead of 5.").
+2. With no matching charge, or no `ppc_decorations` on the product, show the option name alone
+   ("48 Hr Rush"). Don't turn names into day counts, and don't show `rushLeadTime` next to an option.
+3. For the standard turnaround, `leadTime` from `ppc_decorations` is the decoration's own number.
+
+### 8.5 Pricing math
+
+Rush is priced like a run charge, from the chosen option's variant:
+
+```
+rush_total = tierPriceCents(rush_ladder, qty) × qty         (per unit; 0 when no option is picked)
+```
+
+`qty` follows the store's volume pricing mode, as for run charges. FIEL `SU784-29`, CAD store:
+
+```
+4 kits,  72 Hr Rush: tier(4)  = 562.93 × 4                  →  2,251.72
+10 kits, 48 Hr Rush: tier(10) = 1,033.33 × 10               →  10,333.30
+```
+
+### 8.6 Cart
+
+Add the chosen option's variant as its own line at the product quantity, linked to the product line like
+every other charge line:
+
+```js
+{ id: numericId(option.variantId), quantity: qty,
+  properties: { _promosync_parent: physicalVariantId, _promosync_charge: 'rush', _promosync_option: option.name } }
+```
+
+- Put the choice on the product line too (for example `properties: { ..., Rush: '72 Hr Rush' }`) so the
+  order shows which option was bought. In the cart, show `_promosync_option` on the rush line rather than
+  `item.variant.title`, which holds the first-tier price and a hash.
+- Rush is per unit, so it follows the product quantity when the shopper changes it in the cart. The
+  `PER_UNIT` set in `integration-patterns.md`, "Keep charge lines in step with the product line", includes
+  `rush`.
+- When the shopper goes back to standard turnaround, remove the rush line. Don't leave it at quantity 0.
+- In **Combined by product** mode, rush lines that share a Rush product are summed for the tier, the same as
+  run-charge lines.
+
+Adapt-ready JS: `integration-patterns.md`, "Rush options".
+
+---
+
+## 9. Cross-checking
 
 If a field name or value here disagrees with what you see in a live store, trust the live metafield and check
 https://promosync-docs.psrestful.com for the current shape.

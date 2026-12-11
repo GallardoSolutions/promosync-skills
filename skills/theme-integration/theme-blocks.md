@@ -133,7 +133,7 @@ present.
 
 **Type:** `purchase.product-discount.run` Shopify Function, distributed inside the PromoSync app, so it works on every Shopify plan (no Shopify Plus needed).
 
-**What it does:** At checkout (and in the cart once Shopify applies automatic discounts), it iterates cart lines, reads `variant.metafield(namespace: "psrestful", key: "part_price_array")`, finds the best matching tier for the quantity, and applies a per-unit discount equal to the line's current price minus the tier price. It only ever lowers a price: a line whose price is already at or below the tier price is left alone. Decoration run-charge variants carry the same metafield, so their lines are discounted too.
+**What it does:** At checkout (and in the cart once Shopify applies automatic discounts), it iterates cart lines, reads `variant.metafield(namespace: "psrestful", key: "part_price_array")`, finds the best matching tier for the quantity, and applies a per-unit discount equal to the line's current price minus the tier price. It only ever lowers a price: a line whose price is already at or below the tier price is left alone. Decoration run-charge and Rush variants carry the same metafield, so their lines are discounted too. The Function has no decoration-specific logic.
 
 **Mode** (PromoSync > Shop Settings > Volume Pricing > Mode) decides the quantity used for the tier lookup:
 
@@ -185,7 +185,7 @@ So to actually **price** a decoration on the storefront (compute setup, run tier
 
 1. Read the enriched `location_decorations` and resolve each `*VariantId` (falling back to the canonical product's `psrestful.default_variant_id` when a per-product GID is absent).
 2. Compute the per-kind pricing (run charges use `psrestful.part_price_array` tier ladders, setup tiers use `psrestful.setup_tier_array`, both in cents).
-3. Add one cart line per applicable charge at the right quantity, each carrying `_promosync_parent` so it can follow the product line.
+3. Add one cart line per applicable charge at the right quantity, each carrying `_promosync_parent` so it can follow the product line. On stores with rush turned on, that includes the rush option the shopper picked from the decoration's `rushOptions`. The shipped block does not read `rushOptions` either.
 4. Make sure **Enable Volume Pricing** is on, so the Quantity Price Breaks Function discounts run-charge lines to the right tier at checkout (otherwise Shopify charges the headline qty-1 price).
 
 See **`decoration-pricing.md`** for the full model and `integration-patterns.md`, "Decoration pricing (enriched `location_decorations`)", for adapt-ready JS.
@@ -222,6 +222,10 @@ For a typical decorated promo product, enable (in order, top to bottom on the re
 | Decoration shown but no price / no `*VariantId` fields | The product is **unenriched**. Most common cause: missing `psrestful.extra_id` on the physical product. Backfill `extra_id` and run Location Decorations Enrichment again. See `decoration-pricing.md`, section 7 |
 | A specific charge (for example extra-color) never appears | An **absent `*VariantId` means the charge doesn't apply** for this supplier and method; not a bug. First fall back to the canonical product's `psrestful.default_variant_id`; if that's also absent, skip the charge. Don't fabricate a price |
 | Decoration run-charge line charged at the qty-1 price at checkout | **Enable Volume Pricing** is off, or the run-charge line's quantity is not the product quantity. With Volume Pricing on, the Function discounts run-charge lines like any other. See `decoration-pricing.md`, section 6 |
+| Rush options never appear | (a) Rush is not turned on for the store (ask PromoSync support); (b) Create Decoration Products and Enrich Location Decorations have not run since it was turned on, or Update Metafields ran after enrichment and dropped `rushOptions`; (c) the supplier publishes no rush options for that method on this product, so the key is absent. See `decoration-pricing.md`, section 8 |
+| One rush option missing that the supplier offers | The option's Rush variant doesn't exist in the store, so enrichment left it out and its results email lists it as a missing charge. Run Create Decoration Products for that supplier, then Enrich Location Decorations. Never add it from the Rush product's variant list |
+| Rush line charged at the one-piece price at checkout | Same cause as a run-charge line: **Enable Volume Pricing** is off, or the rush line's quantity is not the product quantity |
+| `ppc_decorations` empty on a product | Not turned on for the store (ask PromoSync support), the product was imported before it was turned on (run Update Metafields), the supplier sends no List decorated pricing with locations, or the value was too large to save (the results email says so). The theme must check the metafield itself |
 | Multi-color setup charged at the one-color price | Expected: `setup_tier_array` is display-only at checkout (a discount cannot raise a price). Handle multi-color setups with a draft order or at order processing |
 | Tier prices showing the wrong magnitude ($0.25 instead of $25) | Use the `money` filter directly on `tier.price` (correct); do not divide by 100 first (wrong) |
 | Prices wrong on a multi-currency store | Tier cents are in the store's base currency; Shopify Markets does not convert metafield values. See `integration-patterns.md`, "Currency" |
