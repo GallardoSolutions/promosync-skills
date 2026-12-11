@@ -4,6 +4,20 @@ All notable changes to the PromoSync skill. The version is the `version` field i
 `.claude-plugin/plugin.json`; Claude Code only installs an update when that number changes, so every
 release bumps it.
 
+## 1.2.1 (2026-12-10)
+
+### Fixed
+- The Per Variant tier quantity, wrong since 1.1.0. Checkout matches every line of a variant on the
+  largest quantity among the cart lines of that variant, not on each line's own quantity, and never adds
+  lines of one variant together. The `tier_qty` Liquid now does the same, so the cart shows what checkout
+  charges. This matters when two decorated products share a run-charge or rush variant: checkout prices both
+  charge lines at the larger line's tier.
+- The Volume Pricing Mode is named as merchants see it (**Per Variant** and **Per Product**, in Settings >
+  Shop Settings), and the automatic discount as **PromoSync Volume Pricing**.
+- Charge products are Active and visible to shoppers. New guidance on keeping them out of collections and
+  search: a vendor condition on automated collections, a tag check in the theme's search and collection
+  loops, `seo.hidden`, or Shopify's Unlisted status, and what each one can't do.
+
 ## 1.2.0 (2026-12-10)
 
 ### Added
