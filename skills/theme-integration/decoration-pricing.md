@@ -93,6 +93,47 @@ const KIND_HANDLE_SUFFIX = {
 Canonical-product vendor is always `PromoSync`; tags are `[<kind>, promosync_decoration]`. Variant SKU is
 deterministic: `{method_slug}-{charge_kind}-{pricing_hash}` (for example `screen-print-run_charge-a1b2c3d4`).
 
+### Charge products are visible to shoppers
+
+Create Decoration Products creates every charge product (Rush included) with status **Active**, vendor
+`PromoSync` and tags `<kind>` plus `promosync_decoration`. Nothing else hides them, so a shopper can find
+"Screen Print Run Charge" in search and in collections unless the theme or the store keeps it out. The cart
+still has to be able to add their variants, so keep them out of listings rather than out of the store:
+
+- **Automated collections:** add the condition **Product vendor is not equal to `PromoSync`**, with products
+  required to match all conditions. A tag can't do this: Shopify's collection rules only offer "is equal
+  to" for tags. Manual collections: don't add charge products.
+- **Search results page and collection grids:** skip them in Liquid. The tag is on every charge product.
+
+  ```liquid
+  {%- for item in search.results -%}
+    {%- if item.object_type == 'product' and item.tags contains 'promosync_decoration' -%}
+      {%- continue -%}
+    {%- endif -%}
+    {%- comment -%} the theme's normal result card {%- endcomment -%}
+  {%- endfor -%}
+  ```
+
+  Use the same `contains 'promosync_decoration'` check on `product.tags` in collection templates (including
+  the all-products collection) and in the predictive search section's loop over
+  `predictive_search.resources.products`. This changes only what the theme renders: Shopify still counts the
+  skipped products, so a page can show fewer items than its page size, `search.results_count` includes them,
+  and predictive search can show fewer suggestions than requested. A theme can't change what Shopify's
+  search or predictive search index contains.
+- **Storefront search, from the store side:** a product with the metafield `seo.hidden` (namespace `seo`,
+  key `hidden`, type `number_integer`, value `1`) is left out of the sitemap and, per Shopify, of storefront
+  search results, and gets `noindex` for search engines. PromoSync leaves metafields it doesn't write in place
+  when it updates a charge product, so the flag survives later runs. A charge product created by a later run
+  (a new method, or a new Rush product) needs it too.
+- **Shopify's Unlisted status** hides a product from storefront search (predictive search included),
+  collections and recommendations, and Shopify documents that unlisted products behave like active ones in
+  the cart and checkout and stay reachable by id or handle in the Storefront API, which is how the pricing
+  code looks them up. But Create Decoration Products sends the status Active for every charge product it
+  creates or updates, so check the status after each run and set Unlisted again where you rely on it.
+
+Whatever you pick, add one charge line to a test cart afterwards and check checkout, since the theme's
+pricing code depends on adding those variants.
+
 **Rush, a ninth kind on some stores.** On stores where PromoSync support has turned rush on, the same run
 also builds a `<Method> Rush` product (`charge_kind` `rush`, handle suffix `-rush`, product type `Rush`) for
 each method with rush options. Rush has no `*VariantId` field: decorations point at it through
@@ -320,9 +361,11 @@ extra_color_run_total    = extra_color_run_price    × extras_colors    × qty
 extra_location_run_total = extra_location_run_price × extras_locations × qty
 ```
 
-`qty` here follows the store's volume pricing mode: the line's own quantity in **Per variant** mode, or the
-sum of every cart line of the same product in **Combined by product** mode. See `integration-patterns.md`,
-"Match the store's volume pricing mode".
+The quantity inside `tierPriceCents(...)` is the tier quantity of the store's **Volume Pricing Mode**; the
+`× qty` is the line's own quantity. They are the same number for a single decorated product. They differ when
+two decorated products in the cart share a run-charge variant: in **Per Variant** every run-charge line of
+that variant is matched on the largest of them, and in **Per Product** on the sum of every line of that
+charge product. See section 6 and `integration-patterns.md`, "Match the store's volume pricing mode".
 
 > **Extra-color and extra-location can have BOTH a setup and a run component on the same product.** Add
 > whichever of the two are present; never assume one excludes the other.
@@ -425,8 +468,8 @@ await fetch('/cart/add.js', {
 
 - **Run charge:** the run-charge variant carries `psrestful.part_price_array`, and PromoSync's **Quantity
   Price Breaks** Function reads that metafield on every cart line. So when the merchant has **Enable Volume
-  Pricing** on (PromoSync > Shop Settings > Volume Pricing), checkout discounts the run-charge line to the
-  tier for its quantity, on any Shopify plan. No cart transform, custom Function or Shopify Plus plan is
+  Pricing** on (PromoSync > Settings > Shop Settings), checkout discounts the run-charge line to the
+  tier for its tier quantity (below), on any Shopify plan. No cart transform, custom Function or Shopify Plus plan is
   needed. With Volume Pricing off, checkout charges the headline (qty-1) price and the merchant reconciles at
   order time. Ask which case the store is in and say so to the merchant.
 - **Setup tier:** the variant's price is the one-unit tier, and a discount can only lower a price, so
@@ -438,9 +481,20 @@ await fetch('/cart/add.js', {
   The Function has no rush-specific logic; it treats every line whose variant has `part_price_array` the
   same way.
 
-In **Combined by product** mode the Function sums quantities per product id, which for charge lines means per
-canonical charge product: two decorated products that share a run-charge variant get the tier for their
-combined quantity. Keeping run-charge lines at the product quantity is what makes that sum meaningful.
+**Two decorated products that share a charge variant.** Each charge line carries its own
+`_promosync_parent`, so a 50-unit tee and a 200-unit tee that resolve to the same run-charge variant put two
+lines of that variant in the cart, at 50 and 200. What checkout charges depends on the **Volume Pricing
+Mode**:
+
+- **Per Variant:** both lines get the tier for 200, the largest line of that variant. Lines of one variant
+  are not added together.
+- **Per Product:** the Function sums quantities per product id, which for charge lines means per canonical
+  charge product, so both lines get the tier for 250, plus any other variant of that charge product in the
+  cart.
+
+Rush lines behave the same way. The cart's `tier_qty` in `integration-patterns.md` follows both rules, so the
+cart shows what checkout charges. Keeping charge lines at the product quantity is what makes either rule
+meaningful.
 
 **Keep charge lines in step with the product line.** A buyer who changes the tee's quantity from 144 to 200 in
 the cart, or removes it, must not leave run-charge lines behind at 144. `integration-patterns.md`, "Keep
@@ -537,7 +591,8 @@ These match the List prices the supplier sends for the same charges in `ppc_deco
 - **Never list a Rush product's variants, and never link to the Rush product.** A Rush product holds one
   variant per distinct rush price across the selected suppliers' catalogs, hundreds for some suppliers, and
   each variant's name carries the option name, its first-tier price and a hash. None of that means anything
-  to a shopper. Always start from the decoration's `rushOptions`.
+  to a shopper. Always start from the decoration's `rushOptions`, and keep Rush products out of search and
+  collections like the other charge products (section 2, "Charge products are visible to shoppers").
 - **No fallback.** The Rush product's `default_variant_id` is not used for rush.
 - **Rush is optional.** Start with no rush selected (the standard turnaround) and let the shopper opt in.
 - **One choice per decoration.** Offer the options as a single choice: none, or one of the listed options.
@@ -592,8 +647,8 @@ every other charge line:
   `PER_UNIT` set in `integration-patterns.md`, "Keep charge lines in step with the product line", includes
   `rush`.
 - When the shopper goes back to standard turnaround, remove the rush line. Don't leave it at quantity 0.
-- In **Combined by product** mode, rush lines that share a Rush product are summed for the tier, the same as
-  run-charge lines.
+- Rush lines that share a Rush variant or product get the same tier treatment as run-charge lines: the
+  largest line of the variant in **Per Variant**, the sum per Rush product in **Per Product** (section 6).
 
 Adapt-ready JS: `integration-patterns.md`, "Rush options".
 

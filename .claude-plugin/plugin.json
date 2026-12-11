@@ -1,6 +1,6 @@
 {
   "name": "promosync",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Build Shopify themes on PromoSync data: metafields, theme app blocks, tier pricing, decorations, minimum quantities.",
   "author": {
     "name": "PSRESTful"

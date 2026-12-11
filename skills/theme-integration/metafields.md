@@ -281,7 +281,7 @@ Pattern: `integration-patterns.md`, "Marketing points (product specs)".
 
 ### Canonical decoration products (`psrestful.*`)
 
-PromoSync's **Insert Decorations** action creates a shop-wide catalog of canonical decoration products, one Shopify product per (imprint method × charge kind), vendor `PromoSync`, tagged `[<charge_kind>, promosync_decoration]`. They hold the actual decoration prices; physical products point at their variants via the `*VariantId` fields on `location_decorations` (above). These are separate Shopify products, not metafields on the physical product.
+PromoSync's **Insert Decorations** action creates a shop-wide catalog of canonical decoration products, one Shopify product per (imprint method × charge kind), status Active, vendor `PromoSync`, tagged `[<charge_kind>, promosync_decoration]`. Shoppers can find them in search and collections unless the theme or store keeps them out; see `decoration-pricing.md`, "Charge products are visible to shoppers". They hold the actual decoration prices; physical products point at their variants via the `*VariantId` fields on `location_decorations` (above). These are separate Shopify products, not metafields on the physical product.
 
 **Product-level metafields** (namespace `psrestful`):
 
@@ -505,7 +505,7 @@ The point is to let a Decorated-default shop also surface blank pricing and sing
 - Tiers are sorted by `quantityMin` ascending
 - **Match by iterating all tiers and taking the last one where `quantity >= quantityMin`**
 - Use `{{ tier.price | money }}`; do not divide by 100 first and do not hardcode a currency symbol
-- The quantity to match is the cart line's own quantity in **Per variant** mode, or the sum of every cart line of the same product in **Combined by product** mode (PromoSync > Shop Settings > Volume Pricing > Mode). See `integration-patterns.md`, "Match the store's volume pricing mode"
+- The quantity to match follows the **Volume Pricing Mode** (PromoSync > Settings > Shop Settings): in **Per Variant**, the largest quantity among the cart lines of the same variant (not their sum); in **Per Product**, the sum of every cart line of the same product. See `integration-patterns.md`, "Match the store's volume pricing mode"
 - The Quantity Price Breaks Shopify Function reads this metafield and applies the actual discount at checkout when **Enable Volume Pricing** is on
 
 ### `mm-google-shopping.*` (variant)
@@ -633,7 +633,7 @@ These are the PromoSync settings (PromoSync > Shop Settings unless noted) that d
 | **Enable Configurable Products** | Builds the real variant matrix for products with more than one part group. See "Configurable products". |
 | **PPC Decorations** (no setting in the app; ask PromoSync support to turn it on) | Writes `psrestful.ppc_decorations` on import and Update Metafields. See "`ppc_decorations` (product)". |
 | **Rush decorations** (no setting in the app; ask PromoSync support to turn it on) | Create Decoration Products builds the `<Method> Rush` products, and Enrichment writes `rushOptions` in `location_decorations`. See "`rushOptions`". |
-| **Enable Volume Pricing** and **Mode** (Per variant or Combined by product), under Volume Pricing | Creates and configures the Quantity Price Breaks automatic discount that applies `part_price_array` tiers at checkout. See `theme-blocks.md`. |
+| **Enable Volume Pricing** and **Volume Pricing Mode** (Per Variant or Per Product), in the Feature Flags card | Creates and configures the **PromoSync Volume Pricing** automatic discount that applies `part_price_array` tiers at checkout. See `theme-blocks.md`. |
 | PromoSync plan (Trial, Business, Enterprise) | Gates `psrestful.gallery`, and turns on color swatches and Google Merchant metafields without the setting. Plan eligibility is listed in the PromoSync docs. |
 | `psrestful.extra_id` (a product metafield, not a setting) | PromoSync's id for the product. Required for Location Decorations Enrichment; without it, no `*VariantId` fields are written to `location_decorations` and decorations stay unpriced. See `decoration-pricing.md`. |
 

@@ -37,14 +37,16 @@ Rules:
 
 ### Match the store's volume pricing mode
 
-PromoSync's Quantity Price Breaks Function has a **Mode** setting (PromoSync > Shop Settings > Volume Pricing):
+PromoSync's Quantity Price Breaks Function follows the **Volume Pricing Mode** setting (PromoSync > Settings > Shop Settings, Feature Flags card):
 
-| Mode | Tier quantity at checkout |
+| Mode | Tier quantity at checkout, for each cart line |
 |---|---|
-| **Per variant** (default) | The cart line's own quantity |
-| **Combined by product** | The sum of every cart line that shares the same parent product (all sizes and colors) |
+| **Per Variant** (default) | The largest quantity among the cart lines of the same variant. Lines of one variant are **not** added together: two lines of 6 are each matched on 6, not 12 |
+| **Per Product** | The sum of every cart line of the same product (all sizes and colors, every line counted) |
 
-Buyers in promotional apparel expect sizes of one style to count together (48 shirts split S/M/L/XL reach the 48+ break), which is what Combined by product gives them. Whatever the merchant picks, the theme must compute the same quantity, or the cart shows one price and checkout charges another. There is no shop metafield for the mode, so add a theme setting the merchant sets once to match PromoSync (`config/settings_schema.json`):
+Usually a variant sits on one cart line, and Per Variant is simply that line's quantity. It differs when the same variant is on several lines, which happens when their line item properties differ. The case that matters for PromoSync: **two decorated products whose charge lines share a run-charge or rush variant.** Each charge line carries its own `_promosync_parent`, so Shopify keeps them apart. With a 50-unit tee and a 200-unit tee sharing one run-charge variant, Per Variant prices **both** run-charge lines at the 200 tier, and Per Product prices both at the 250 tier (and adds any other variant of that charge product in the cart).
+
+Buyers in promotional apparel expect sizes of one style to count together (48 shirts split S/M/L/XL reach the 48+ break), which is what Per Product gives them. Whatever the merchant picks, the theme must compute the same quantity, or the cart shows one price and checkout charges another. There is no shop metafield for the mode, so add a theme setting the merchant sets once to match PromoSync (`config/settings_schema.json`):
 
 ```json
 {
@@ -54,10 +56,10 @@ Buyers in promotional apparel expect sizes of one style to count together (48 sh
       "type": "select",
       "id": "promosync_volume_mode",
       "label": "Volume pricing mode",
-      "info": "Match PromoSync > Shop Settings > Volume Pricing > Mode.",
+      "info": "Match PromoSync > Settings > Shop Settings > Volume Pricing Mode.",
       "options": [
-        { "value": "variant", "label": "Per variant" },
-        { "value": "product", "label": "Combined by product" }
+        { "value": "variant", "label": "Per Variant" },
+        { "value": "product", "label": "Per Product" }
       ],
       "default": "variant"
     }
@@ -65,39 +67,41 @@ Buyers in promotional apparel expect sizes of one style to count together (48 sh
 }
 ```
 
-Then compute the tier quantity for a cart line like this, and use `tier_qty` wherever a snippet matches a tier:
+Then compute the tier quantity for a cart line like this, and use `tier_qty` wherever a snippet matches a tier. It does what the Function does in both modes:
 
 ```liquid
 {%- liquid
-  assign tier_qty = item.quantity
-  if settings.promosync_volume_mode == 'product'
-    assign tier_qty = 0
-    for line in cart.items
+  assign tier_qty = 0
+  for line in cart.items
+    if settings.promosync_volume_mode == 'product'
       if line.product.id == item.product.id
         assign tier_qty = tier_qty | plus: line.quantity
       endif
-    endfor
-  endif
+    elsif line.variant_id == item.variant_id and line.quantity > tier_qty
+      assign tier_qty = line.quantity
+    endif
+  endfor
 -%}
 ```
 
-On the product page in Combined by product mode, the quantity that decides the tier is the input value plus what the cart already holds for the same product. The `cart` object is available in product templates, so the same loop works there with `product.id`, and the JS further down adds the cart sum before matching a tier.
+On the product page in Per Product mode, the quantity that decides the tier is the input value plus what the cart already holds for the same product. The `cart` object is available in product templates, so the same loop works there with `product.id`, and the JS further down adds the cart sum before matching a tier.
 
-Combined by product applies to decoration charge lines too: lines that share a canonical charge product are summed. Keep run-charge lines at the product quantity (see "Multi-line cart-add").
+Both modes apply to decoration charge lines too: Per Product sums the lines of a canonical charge product, and Per Variant gives every line of a charge variant the tier of the largest one. Keep run-charge and rush lines at the product quantity (see "Multi-line cart-add"), so either rule works on product quantities.
 
 ### Cart line: show discounted unit price when tier matched
 
 ```liquid
 {%- liquid
-  assign tier_qty = item.quantity
-  if settings.promosync_volume_mode == 'product'
-    assign tier_qty = 0
-    for line in cart.items
+  assign tier_qty = 0
+  for line in cart.items
+    if settings.promosync_volume_mode == 'product'
       if line.product.id == item.product.id
         assign tier_qty = tier_qty | plus: line.quantity
       endif
-    endfor
-  endif
+    elsif line.variant_id == item.variant_id and line.quantity > tier_qty
+      assign tier_qty = line.quantity
+    endif
+  endfor
 
   assign ps_breaks = item.variant.metafields.psrestful.part_price_array.value
   assign matched_tier_price = nil
@@ -168,15 +172,16 @@ Use this in `main-cart-footer.liquid`. The Shopify Function applies the actual d
 {%- liquid
   assign adjusted_total = 0
   for item in cart.items
-    assign tier_qty = item.quantity
-    if settings.promosync_volume_mode == 'product'
-      assign tier_qty = 0
-      for line in cart.items
+    assign tier_qty = 0
+    for line in cart.items
+      if settings.promosync_volume_mode == 'product'
         if line.product.id == item.product.id
           assign tier_qty = tier_qty | plus: line.quantity
         endif
-      endfor
-    endif
+      elsif line.variant_id == item.variant_id and line.quantity > tier_qty
+        assign tier_qty = line.quantity
+      endif
+    endfor
 
     assign ps_breaks = item.variant.metafields.psrestful.part_price_array.value
     assign tier_match = nil
@@ -251,8 +256,11 @@ function matchTier(tiers, qty) {
   return best;
 }
 
-// Combined by product: the quantity that decides the tier includes what the cart already
-// holds for this product. Await this before matchTier when the mode is 'product'.
+// Per Product: the quantity that decides the tier includes what the cart already holds for this
+// product. Await this before matchTier when the mode is 'product'.
+// Per Variant: the input quantity. Checkout can match on more (the add may merge into a cart line of
+// this variant, or another line of it may be larger), never on less, so the page never shows a
+// lower price than checkout charges.
 async function tierQuantity(inputQty) {
   if (variantData.dataset.volumeMode !== 'product') return inputQty;
   const cart = await (await fetch('/cart.js')).json();
@@ -1012,15 +1020,16 @@ For the theme's *visual* cart display, branch on the line item's `Configuration`
 
 ```liquid
 {%- liquid
-  assign tier_qty = item.quantity
-  if settings.promosync_volume_mode == 'product'
-    assign tier_qty = 0
-    for line in cart.items
+  assign tier_qty = 0
+  for line in cart.items
+    if settings.promosync_volume_mode == 'product'
       if line.product.id == item.product.id
         assign tier_qty = tier_qty | plus: line.quantity
       endif
-    endfor
-  endif
+    elsif line.variant_id == item.variant_id and line.quantity > tier_qty
+      assign tier_qty = line.quantity
+    endif
+  endfor
 
   assign cfg = item.properties['Configuration']
   assign unit_cents = nil

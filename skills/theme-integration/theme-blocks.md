@@ -133,20 +133,22 @@ present.
 
 **Type:** `purchase.product-discount.run` Shopify Function, distributed inside the PromoSync app, so it works on every Shopify plan (no Shopify Plus needed).
 
-**What it does:** At checkout (and in the cart once Shopify applies automatic discounts), it iterates cart lines, reads `variant.metafield(namespace: "psrestful", key: "part_price_array")`, finds the best matching tier for the quantity, and applies a per-unit discount equal to the line's current price minus the tier price. It only ever lowers a price: a line whose price is already at or below the tier price is left alone. Decoration run-charge and Rush variants carry the same metafield, so their lines are discounted too. The Function has no decoration-specific logic.
+**What it does:** At checkout (and in the cart once Shopify applies automatic discounts), it iterates cart lines, reads `variant.metafield(namespace: "psrestful", key: "part_price_array")`, finds the best matching tier for the line's tier quantity (set by the Volume Pricing Mode, below), and applies a per-unit discount equal to the line's current price minus the tier price. It only ever lowers a price: a line whose price is already at or below the tier price is left alone. Decoration run-charge and Rush variants carry the same metafield, so their lines are discounted too. The Function has no decoration-specific logic.
 
-**Mode** (PromoSync > Shop Settings > Volume Pricing > Mode) decides the quantity used for the tier lookup:
+**Volume Pricing Mode** (PromoSync > Settings > Shop Settings, Feature Flags card) decides the quantity used for the tier lookup:
 
-| Mode | Tier quantity |
+| Mode | Tier quantity, for each cart line |
 |---|---|
-| **Per variant** (default) | The line's own quantity |
-| **Combined by product** | The sum of every cart line that shares the same parent product (all sizes and colors) |
+| **Per Variant** (default) | The largest quantity among the cart lines of the same variant. Lines of one variant are not added together; with one line per variant, it is that line's quantity |
+| **Per Product** | The sum of every cart line of the same product (all sizes and colors) |
+
+The difference shows when two decorated products share a run-charge or rush variant: their charge lines are separate lines of one variant, so Per Variant gives each the tier of the larger one. See `integration-patterns.md`, "Match the store's volume pricing mode".
 
 **Requires:**
-- **Enable Volume Pricing** on in PromoSync. The first save creates an automatic discount named **Quantity Price Breaks** in Shopify admin > Discounts; turning the setting off removes it. Don't edit that discount by hand.
+- **Enable Volume Pricing** on in PromoSync. The first save creates an automatic discount named **PromoSync Volume Pricing** in Shopify admin > Discounts; turning the setting off removes it. Don't edit that discount by hand.
 - A populated `psrestful.part_price_array` on the variant (supplier tier data, or a Tier Pricing Rule).
 
-**Implication for theme work:** The theme **does not** apply the discount itself; it only shows the discounted price so the customer sees their savings before checkout. The adjusted cart total in `main-cart-footer.liquid` is visual only, and it must use the same quantity rule as the Mode setting or the two will disagree. See `integration-patterns.md`, "Match the store's volume pricing mode".
+**Implication for theme work:** The theme **does not** apply the discount itself; it only shows the discounted price so the customer sees their savings before checkout. The adjusted cart total in `main-cart-footer.liquid` is visual only, and it must use the same quantity rule as the Volume Pricing Mode or the two will disagree. See `integration-patterns.md`, "Match the store's volume pricing mode".
 
 ---
 
@@ -213,8 +215,8 @@ For a typical decorated promo product, enable (in order, top to bottom on the re
 | Tier table empty | `variant.metafields.psrestful.part_price_array` has values; storefront access enabled on the metafield definition |
 | Decoration dropdown missing options | `product.metafields.psrestful.location_decorations` populated; block `Display mode` is `Dropdown selector` |
 | Min qty not enforced | Pricing Engine embed enabled; `minimum_quantity > 1` on the product; no other JS overriding the input's `min` |
-| Discount not applied at checkout | **Enable Volume Pricing** is on in PromoSync; the **Quantity Price Breaks** automatic discount exists and is active in Shopify admin > Discounts; the variant has `part_price_array`; the Shopify price is above the tier price (the Function never raises prices) |
-| Cart shows one tier price, checkout another | The theme's tier quantity does not follow the store's **Mode** (Per variant vs Combined by product). See `integration-patterns.md`, "Match the store's volume pricing mode" |
+| Discount not applied at checkout | **Enable Volume Pricing** is on in PromoSync; the **PromoSync Volume Pricing** automatic discount exists and is active in Shopify admin > Discounts; the variant has `part_price_array`; the Shopify price is above the tier price (the Function never raises prices) |
+| Cart shows one tier price, checkout another | The theme's tier quantity does not follow the store's **Volume Pricing Mode** (Per Variant or Per Product). A common miss in Per Variant: two decorated products share a run-charge or rush variant, and checkout prices both charge lines at the larger line's tier. See `integration-patterns.md`, "Match the store's volume pricing mode" |
 | Variant gallery empty on a qualifying shop | (a) Shop uses Split by Color grouping (gallery disabled by design); (b) storefront access not enabled on the `psrestful.gallery` metafield definition; (c) the supplier tagged no media against this part or its color (part-id-only suppliers never fall back to color). The theme should always fall back gracefully. See `metafields.md`, "How PromoSync matches supplier media to variants" |
 | Blank/Sample selector not appearing | (a) Shop is Blank-default (Default Configuration Type = Blank): by design, the regular `minimum_quantity` and `part_price_array` already are the blank values; (b) Blank / Sample sales not enabled for the shop (ask PSRESTful support); (c) the supplier publishes no blank tier data for this product, so `blank_part_price_array` is nil on this variant. The theme must check the metafield itself |
 | Sample option present but priced wrong, or missing when Blank is present | `sample_price` is **only** populated when the lowest tier of `blank_part_price_array` has `quantityMin == 1`. If the supplier's blank tiers start at qty 6, Sample is correctly omitted; do not fabricate a sample price from a higher tier |
@@ -226,6 +228,7 @@ For a typical decorated promo product, enable (in order, top to bottom on the re
 | One rush option missing that the supplier offers | The option's Rush variant doesn't exist in the store, so enrichment left it out and its results email lists it as a missing charge. Run Create Decoration Products for that supplier, then Enrich Location Decorations. Never add it from the Rush product's variant list |
 | Rush line charged at the one-piece price at checkout | Same cause as a run-charge line: **Enable Volume Pricing** is off, or the rush line's quantity is not the product quantity |
 | `ppc_decorations` empty on a product | Not turned on for the store (ask PromoSync support), the product was imported before it was turned on (run Update Metafields), the supplier sends no List decorated pricing with locations, or the value was too large to save (the results email says so). The theme must check the metafield itself |
+| Shoppers find "Run Charge", "Setup Fee" or "Rush" products in search or collections | Expected: charge products are Active, vendor `PromoSync`, tagged `promosync_decoration`. Keep them out with a vendor condition on automated collections, a tag check in the theme's search and collection loops, `seo.hidden`, or Unlisted. See `decoration-pricing.md`, "Charge products are visible to shoppers" |
 | Multi-color setup charged at the one-color price | Expected: `setup_tier_array` is display-only at checkout (a discount cannot raise a price). Handle multi-color setups with a draft order or at order processing |
 | Tier prices showing the wrong magnitude ($0.25 instead of $25) | Use the `money` filter directly on `tier.price` (correct); do not divide by 100 first (wrong) |
 | Prices wrong on a multi-currency store | Tier cents are in the store's base currency; Shopify Markets does not convert metafield values. See `integration-patterns.md`, "Currency" |
