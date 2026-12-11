@@ -121,6 +121,8 @@ skipped rows.
 | Location Decorations Enrichment Results | Unmatched with reason `no_extra_id` | The product is not a PromoSync product, so enrichment cannot look up its pricing. |
 | Location Decorations Enrichment Results | Unmatched with reason `no_pricing_hashes` or `no_pricing_for_method` | The supplier publishes no decoration pricing for that method on this product. The theme shows the method without a price. |
 | Location Decorations Enrichment Results | Unmatched with reason `hash_mismatch` | The decoration pricing changed after the canonical product was created. Re-run "Insert decorations" to refresh the canonical variants, then re-enrich. |
+| Location Decorations Enrichment Results | "Decorations missing a charge", with a charge named after a rush option (for example "72 Hr Rush") | The rush option has no variant on the method's Rush product, so it was left out of `rushOptions` and the theme won't offer it. Run "Create Decoration Products" (the email's "Insert decorations") for that supplier, then re-enrich. |
+| Product Import Results or Metafield Update Results | "PPC Decorations was too large to save for this product. Everything else was saved." | `psrestful.ppc_decorations` was left out whole for that product. The theme must handle the metafield being absent; there is nothing to fix in Liquid. |
 
 ---
 

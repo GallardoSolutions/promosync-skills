@@ -4,6 +4,23 @@ All notable changes to the PromoSync skill. The version is the `version` field i
 `.claude-plugin/plugin.json`; Claude Code only installs an update when that number changes, so every
 release bumps it.
 
+## 1.2.0 (2026-12-10)
+
+### Added
+- The `psrestful.ppc_decorations` product metafield: the supplier's full List decorated pricing (every
+  location, decoration, charge and price break, as sent). Covers its shape, that it is opt-in (ask PromoSync
+  support to turn it on), when it is absent, and when to read it instead of `location_decorations`. New
+  pattern "Decoration details from `ppc_decorations`".
+- Rush decorations, opt-in: the `<Method> Rush` charge products, `rushOptions` in
+  `psrestful.location_decorations`, and how to offer an option and add it as a per-piece cart line at the
+  product quantity, linked to the product line like the other charge lines. New `decoration-pricing.md`
+  section 8 and pattern "Rush options", with a worked example from a supplier that publishes rush.
+- Rush lines follow the product quantity in "Keep charge lines in step with the product line", and the
+  Quantity Price Breaks Function discounts them the same way as run-charge lines.
+- Show each rush option's own turnaround from its charge description, not `rushLeadTime`, which is one
+  number per decoration.
+- Troubleshooting rows and result-email messages for rush options and `ppc_decorations`.
+
 ## 1.1.0 (2026-10-29)
 
 ### Fixed

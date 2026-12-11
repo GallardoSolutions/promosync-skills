@@ -1,6 +1,6 @@
 # PromoSync Metafield Catalog
 
-Authoritative catalog of every Shopify metafield PromoSync writes, reads, or expects, and of the PromoSync settings that decide whether each one is written. Last refreshed: 2026-10-29. When something is missing here, check https://promosync-docs.psrestful.com.
+Authoritative catalog of every Shopify metafield PromoSync writes, reads, or expects, and of the PromoSync settings that decide whether each one is written. Last refreshed: 2026-12-10. When something is missing here, check https://promosync-docs.psrestful.com.
 
 Source of truth: the metafield definitions registered by the PromoSync app in the store.
 
@@ -38,7 +38,7 @@ Source of truth: the metafield definitions registered by the PromoSync app in th
 | `lead_time` | `number_integer` | Lead time in days | `14` |
 | `msrp_min` | `number_decimal` | **Gated, opt-in.** Lowest `psrestful.msrp` across the product's variants, for product cards and smart-collection rules. Same gating as `msrp`. See "MSRP" below | `"12.50"` |
 | `is_on_demand` | `boolean` | On-demand product | `"true"` / `"false"` |
-| `is_rush_service` | `boolean` | Rush service available | `"true"` / `"false"` |
+| `is_rush_service` | `boolean` | The supplier's rush flag for the whole product. Not what the cart charges for rush; that is `rushOptions` in `location_decorations` | `"true"` / `"false"` |
 | `imprint_size` | `single_line_text_field` | Imprint area size | `"1.5\" x 1.5\""` |
 | `price_expires_date` | `date_time` | Price expiry | `"2025-12-31T23:59:59"` |
 | `is_hazmat` | `boolean` | Hazmat flag | `"true"` / `"false"` / null |
@@ -46,6 +46,7 @@ Source of truth: the metafield definitions registered by the PromoSync app in th
 | `default_run_charge` | `single_line_text_field` | Per-unit run charge | `"$0.25/unit"` |
 | `unspsc_commodity_code` | `number_integer` | UNSPSC code | `23101500` |
 | `location_decorations` | `json` | Decoration locations and methods | See shape below |
+| `ppc_decorations` | `json` | **Opt-in.** The supplier's full List decorated pricing: every location, decoration, charge and price break, as the supplier sent it. Display only. See "`ppc_decorations` (product)" below | See shape below |
 | `features` | `multi_line_text_field` | Feature bullets | `"Water resistant\nUV protected"` |
 | `care_instructions` | `multi_line_text_field` | Care instructions | `"Machine wash warm"` |
 | `charge_type` | `single_line_text_field` | Charge category | `"Setup"`, `"Run Charge"`, `"Order"` |
@@ -57,7 +58,7 @@ Source of truth: the metafield definitions registered by the PromoSync app in th
 This metafield exists in two states, both valid:
 
 - **Unenriched (simple)**: what PromoSync writes on import. Just locations and method names. Use it for display-only decoration selectors.
-- **Enriched**: after the **Location Decorations Enrichment** job runs, each decoration entry gains `*VariantId` fields pointing at canonical decoration-product variants, plus richer location fields (`locationId`, `decorationsIncluded`, `minDecoration`, `maxDecoration`, `locationRank`). This is what lets a theme price decorations (setup, run, extra color, extra location, PMS). It is the same metafield; enrichment adds fields in place.
+- **Enriched**: after the **Location Decorations Enrichment** job runs, each decoration entry gains `*VariantId` fields pointing at canonical decoration-product variants, plus richer location fields (`locationId`, `decorationsIncluded`, `minDecoration`, `maxDecoration`, `locationRank`). This is what lets a theme price decorations (setup, run, extra color, extra location, PMS). On stores with rush turned on, it also gains `rushOptions` (see "`rushOptions`" below). It is the same metafield; enrichment adds fields in place.
 
 Enriched example (one location, two decorations):
 
@@ -117,6 +118,32 @@ Per-decoration fields:
 - `default`: whether this decoration is pre-selected.
 - `priceIncludes`: base product price already includes this decoration (skip setup and run charges when `true`).
 - `setupFeeVariantId`, `setupTierVariantId`, `runChargeVariantId`, `extraColorSetupVariantId`, `extraColorRunVariantId`, `extraLocationSetupVariantId`, `extraLocationRunVariantId`, `pmsMatchVariantId`: **enrichment-only** GIDs of canonical decoration-product variants. An **absent** field means "this charge doesn't apply" (not "missing data"). camelCase exactly as written.
+- `rushOptions`: **enrichment-only, opt-in.** The optional rush production options for this decoration, `[{name, variantId}]`. See below.
+
+#### `rushOptions` (rush decorations, opt-in)
+
+Rush is off by default. Ask PromoSync support to turn it on for the store. Once it is on, **Create Decoration Products** (Decoration Listings card; result emails call it "Insert decorations") builds a `<Method> Rush` product for each method with rush options, and Enrichment writes `rushOptions` on each decoration whose method has rush options for that product:
+
+```json
+{
+  "decorationId": 1,
+  "decorationName": "Dye Sublimation",
+  "setupFeeVariantId": "gid://shopify/ProductVariant/3001",
+  "rushOptions": [
+    {"name": "72 Hr Rush", "variantId": "gid://shopify/ProductVariant/3101"},
+    {"name": "48 Hr Rush", "variantId": "gid://shopify/ProductVariant/3102"}
+  ]
+}
+```
+
+- `name` is the supplier's charge name for the option, in the supplier's order. `variantId` is a variant of the method's Rush product, priced per piece with tiers in its `psrestful.part_price_array`, like a run charge.
+- A decoration with no rush options has **no `rushOptions` key**: never an empty list, never null.
+- An option whose Rush variant doesn't exist in the store is **left out of the list**, never written with a null `variantId`. The enrichment results email lists it as a missing charge named after the option. Render only what is listed.
+- Rush is not a `*VariantId` field, and the Rush product's `default_variant_id` is **not** a fallback for it. A decoration without `rushOptions` has no rush to offer.
+- Enrichment rewrites `rushOptions` on every run. Update Metafields rewrites `location_decorations` from supplier data and drops every enrichment field, `rushOptions` included, so run enrichment again afterwards.
+- If rush is turned off later, the Rush products and `rushOptions` already in the store stay as they are.
+
+How to offer and charge rush: `decoration-pricing.md`, section 8.
 
 > Enrichment removes older fields on every run: the `*ProductId` pointers and the pre-split `extraColorVariantId` / `extraLocationVariantId` (replaced by the `*Setup` / `*Run` pairs). Don't read them.
 
@@ -129,6 +156,77 @@ For the full decoration-pricing model (canonical products, the eight charge kind
 {{ product.metafields.psrestful.location_decorations.value }}  {% comment %} array of objects {% endcomment %}
 {{ product.metafields.psrestful.supplier_code }}
 ```
+
+### `ppc_decorations` (product): the supplier's full decoration data, opt-in
+
+Introduced December 2026.
+
+**What it is.** A JSON copy of everything the supplier sends about decoration in its PromoStandards **List** decorated pricing: every location, every decoration method, every charge (setup, run, rush and any other) and every price break, in the supplier's order, under the PromoStandards field names. PromoSync does not filter, convert or round anything.
+
+**Write rules.**
+- **Opt-in.** Every store has the definition, but PromoSync fills the value only after PromoSync support turns it on for the store. From then on, new imports fill it, and **Update Metafields** fills it on products already imported. Turning it off later leaves the values already written in place.
+- **List prices only.** It never holds the store's net or customer prices, so it is safe to print on a storefront.
+- **Absent is normal.** A product has no value when the store hasn't asked for it, when the supplier's List decorated pricing has no locations (or isn't List pricing), or when the value is too large to save (PromoSync's limit is 128 KB of JSON today). A value that is too large is left out whole, never cut short; the product's other metafields are still saved, and the results email says "PPC Decorations was too large to save for this product. Everything else was saved."
+- **Prices are text in the supplier's currency.** `price` and `repeatPrice` are decimal strings exactly as sent (`"592.58"`), not integer cents. `currency` is the supplier's currency and PromoSync does not convert it, so it can differ from `shop.currency`.
+- **Liquid only.** The definition is not storefront-exposed: Liquid can read it, Storefront API JS cannot. Render it server-side, or pass the parts you need to JS with `| json`.
+
+**Shape.** Each level is an object; `locations`, `decorations`, `charges` and `prices` are lists of the next level. A field the supplier sends nothing for is `null`. Dates are ISO 8601.
+
+| Level | Fields |
+|-------|--------|
+| Top level | `schemaVersion` (always `1`), `supplierCode`, `productId`, `priceType` (always `List`), `currency`, `fobIds` (the supplier's FOB point ids), `locations` |
+| Location | `locationId`, `locationName`, `decorationsIncluded`, `defaultLocation`, `minDecoration`, `maxDecoration`, `locationRank`, `decorations` |
+| Decoration | `decorationId`, `decorationName`, `defaultDecoration`, `decorationGeometry`, `decorationHeight`, `decorationWidth`, `decorationDiameter`, `decorationUom`, `decorationUnitsIncluded`, `decorationUnitsIncludedUom`, `decorationUnitsMax`, `allowSubForDefaultLocation`, `allowSubForDefaultMethod`, `itemPartQuantityLTM`, `leadTime`, `rushLeadTime`, `charges` |
+| Charge | `chargeId`, `chargeName`, `chargeType`, `chargeDescription`, `chargesAppliesLTM`, `chargesPerLocation`, `chargesPerColor`, `prices` |
+| Price break | `xMinQty`, `xUom`, `yMinQty`, `yUom`, `price`, `repeatPrice`, `priceEffectiveDate`, `priceExpiryDate` |
+
+A charge's `prices` are its quantity breaks: a break applies from `xMinQty` pieces up to the next break.
+
+Example: a FIEL dye-sublimated tent kit (`SU784-29`) priced in CAD. Trimmed to the fields this page uses; the real value carries every field in the table above. `locationId` and `decorationId` are placeholders.
+
+```json
+{
+  "schemaVersion": 1,
+  "supplierCode": "FIEL",
+  "productId": "SU784-29",
+  "priceType": "List",
+  "currency": "CAD",
+  "locations": [
+    {
+      "locationId": 1, "locationName": "Front",
+      "decorations": [
+        {
+          "decorationId": 1, "decorationName": "Dye Sublimation",
+          "leadTime": 5, "rushLeadTime": 3,
+          "charges": [
+            {"chargeName": "Setup Charge", "chargeType": "Setup", "chargeDescription": "Once per order",
+             "prices": [{"xMinQty": 1, "price": "50.00"}]},
+            {"chargeName": "72 Hr Rush", "chargeType": "Run",
+             "chargeDescription": "Per piece, optional. 3 business days instead of 5.",
+             "prices": [{"xMinQty": 1, "price": "592.58"}, {"xMinQty": 3, "price": "562.93"},
+                        {"xMinQty": 5, "price": "550.93"}, {"xMinQty": 10, "price": "533.33"}]},
+            {"chargeName": "48 Hr Rush", "chargeType": "Run",
+             "chargeDescription": "Per piece, optional. 2 business days instead of 5.",
+             "prices": [{"xMinQty": 1, "price": "1148.13"}, {"xMinQty": 3, "price": "1090.68"},
+                        {"xMinQty": 5, "price": "1067.43"}, {"xMinQty": 10, "price": "1033.33"}]}
+          ]
+        }
+      ]
+    }
+  ]
+}
+```
+
+**`ppc_decorations` or `location_decorations`?** Read both, for different jobs.
+
+| You need | Read |
+|---|---|
+| What goes in the cart: the charge variants to add (setup, run, extras, PMS, rush) | `location_decorations`, after enrichment. Only it links to the charge products. |
+| What the shopper reads: imprint sizes and geometry, units included, lead times, the supplier's charge names and descriptions, the full List price ladder | `ppc_decorations` |
+
+`locationId` and `decorationId` are the supplier's ids in both metafields, so join on them: take the variant ids from `location_decorations` and the descriptions and lead times from `ppc_decorations`. Don't charge from `ppc_decorations` prices. They are List prices in the supplier's currency; the cart charges the charge variants' prices in the store's currency.
+
+Pattern: `integration-patterns.md`, "Decoration details from `ppc_decorations`".
 
 ### `marketing_points` (product): raw supplier copy, filter before display
 
@@ -190,7 +288,7 @@ PromoSync's **Insert Decorations** action creates a shop-wide catalog of canonic
 | Key | Type | Purpose | Example |
 |-----|------|---------|---------|
 | `method_slug` | `single_line_text_field` | Canonical imprint-method slug (lookup and grouping key) | `"screen-print"` |
-| `charge_kind` | `single_line_text_field` | One of `setup_fee`, `setup_tier`, `run_charge`, `extra_color_setup`, `extra_color_run`, `extra_location_setup`, `extra_location_run`, `pms_match` | `"run_charge"` |
+| `charge_kind` | `single_line_text_field` | One of `setup_fee`, `setup_tier`, `run_charge`, `extra_color_setup`, `extra_color_run`, `extra_location_setup`, `extra_location_run`, `pms_match`, and `rush` on stores with rush turned on | `"run_charge"` |
 | `default_variant_id` | `variant_reference` | **Storefront fallback** variant for products with no per-product `*VariantId` (common for blank-goods suppliers). Auto-picked as the pricing class shared by the most products; the merchant can pin a different one in PromoSync | `gid://shopify/ProductVariant/667…` |
 
 **Variant-level metafields** (one variant per pricing equivalence class; namespace `psrestful`):
@@ -199,10 +297,12 @@ PromoSync's **Insert Decorations** action creates a shop-wide catalog of canonic
 |-----|------|---------|---------|
 | `pricing_hash` | `single_line_text_field` | 8-char hash identifying this pricing class across re-runs; also the SKU suffix | `"a1b2c3d4"` |
 | `suppliers` | `json` | Supplier codes sharing this class (PromoSync's matching key; the theme rarely reads it) | `["ARIEL","HIT"]` |
-| `part_price_array` | `json` | **Run-charge variants only.** Quantity-tier ladder, `price` in integer cents, ascending, equal-price tiers collapsed | `[{"quantityMin":1,"price":85},{"quantityMin":144,"price":70}]` |
+| `part_price_array` | `json` | **Run-charge and Rush variants only.** Quantity-tier ladder, `price` in integer cents, ascending, equal-price tiers collapsed | `[{"quantityMin":1,"price":85},{"quantityMin":144,"price":70}]` |
 | `setup_tier_array` | `json` | **Setup-tier variants only.** Setup priced by decoration units: `uom` names the axis (`Colors` or `Stitches`), `tiers` is ascending by `minUnits`, `price` in integer cents, equal-price tiers collapsed | `{"uom":"Colors","tiers":[{"minUnits":1,"price":5500},{"minUnits":2,"price":9500}]}` |
 
-Handle = `slugify(decorationName) + suffix` where suffix is `-setup-fee`, `-setup-tier`, `-run-charge`, `-extra-color-setup`, `-extra-color-run`, `-extra-location-setup`, `-extra-location-run`, `-pms-match`. Variant SKU = `{method_slug}-{charge_kind}-{pricing_hash}`. See **`decoration-pricing.md`** for the full resolution and pricing model.
+Handle = `slugify(decorationName) + suffix` where suffix is `-setup-fee`, `-setup-tier`, `-run-charge`, `-extra-color-setup`, `-extra-color-run`, `-extra-location-setup`, `-extra-location-run`, `-pms-match`, or `-rush` (product type `Rush`, title `<Method> Rush`). Variant SKU = `{method_slug}-{charge_kind}-{pricing_hash}`. See **`decoration-pricing.md`** for the full resolution and pricing model.
+
+**Rush products** have one variant per rush option and price schedule across the selected suppliers' catalogs, named after the option (for example "72 Hr Rush"). Some suppliers have hundreds. The theme reaches a Rush variant only through a decoration's `rushOptions`: never list a Rush product's variants to shoppers and never link to the Rush product. See `decoration-pricing.md`, section 8.
 
 ### `mm-google-shopping.*` (product)
 
@@ -531,6 +631,8 @@ These are the PromoSync settings (PromoSync > Shop Settings unless noted) that d
 | **Enable Default Location Decorations** plus **Location Rules** | Augments `psrestful.location_decorations` with default locations and methods for products whose tags match a rule. |
 | **Enable Decoration Tags** (ask PSRESTful support if it is not in your settings) | Tags imported products with their decoration methods, which is handy for collections and filters. |
 | **Enable Configurable Products** | Builds the real variant matrix for products with more than one part group. See "Configurable products". |
+| **PPC Decorations** (no setting in the app; ask PromoSync support to turn it on) | Writes `psrestful.ppc_decorations` on import and Update Metafields. See "`ppc_decorations` (product)". |
+| **Rush decorations** (no setting in the app; ask PromoSync support to turn it on) | Create Decoration Products builds the `<Method> Rush` products, and Enrichment writes `rushOptions` in `location_decorations`. See "`rushOptions`". |
 | **Enable Volume Pricing** and **Mode** (Per variant or Combined by product), under Volume Pricing | Creates and configures the Quantity Price Breaks automatic discount that applies `part_price_array` tiers at checkout. See `theme-blocks.md`. |
 | PromoSync plan (Trial, Business, Enterprise) | Gates `psrestful.gallery`, and turns on color swatches and Google Merchant metafields without the setting. Plan eligibility is listed in the PromoSync docs. |
 | `psrestful.extra_id` (a product metafield, not a setting) | PromoSync's id for the product. Required for Location Decorations Enrichment; without it, no `*VariantId` fields are written to `location_decorations` and decorations stay unpriced. See `decoration-pricing.md`. |
@@ -541,12 +643,12 @@ These are the PromoSync settings (PromoSync > Shop Settings unless noted) that d
 
 | Job (PromoSync) | Writes |
 |-----------------|--------|
-| Product import | Every `psrestful.*` and `mm-google-shopping.*` metafield on the new product and its variants, the color swatch metaobjects and Color option links, and the inventory item's weight and country of origin |
-| Update Metafields | Refreshes the same metafields on existing products (including `marketing_points` and rule-based `part_price_array`); the fix for products imported before a metafield existed |
+| Product import | Every `psrestful.*` and `mm-google-shopping.*` metafield on the new product and its variants (`ppc_decorations` only when turned on), the color swatch metaobjects and Color option links, and the inventory item's weight and country of origin |
+| Update Metafields | Refreshes the same metafields on existing products (including `marketing_points`, `ppc_decorations` and rule-based `part_price_array`); the fix for products imported before a metafield existed. Rewrites `location_decorations` without the enrichment fields, so run enrichment again afterwards |
 | Update Prices | Shopify prices and costs, `part_price_array`, `msrp`, `msrp_min` |
 | Add New Variants | Metafields on the new variants; needs a swatch metaobject for any new color when swatches are on |
-| Insert Decorations | The canonical decoration products: `method_slug`, `charge_kind`, `default_variant_id` on the product; `pricing_hash`, `suppliers`, `part_price_array` (run charge) and `setup_tier_array` (setup tier) on the variants |
-| Location Decorations Enrichment | The `*VariantId` fields inside `psrestful.location_decorations` (runs after Insert Decorations) |
+| Insert Decorations (the **Create Decoration Products** button) | The canonical decoration products, plus the `<Method> Rush` products when rush is on: `method_slug`, `charge_kind`, `default_variant_id` on the product; `pricing_hash`, `suppliers`, `part_price_array` (run charge and rush) and `setup_tier_array` (setup tier) on the variants |
+| Location Decorations Enrichment (the **Enrich Location Decorations** action) | The `*VariantId` fields inside `psrestful.location_decorations`, plus `rushOptions` when rush is on (runs after Insert Decorations) |
 | Add Missing Images | Product media and variant image links from supplier media |
 
 ## Read paths (who reads each metafield)
@@ -558,7 +660,7 @@ These are the PromoSync settings (PromoSync > Shop Settings unless noted) that d
 | Theme app block **Minimum Quantity Notice** | `psrestful.minimum_quantity` |
 | Theme app embed **Pricing Engine** | `psrestful.minimum_quantity`, `psrestful.part_price_array` |
 | Theme app block **Volume Pricing Note** | `psrestful.part_price_array` |
-| Shopify Function **Quantity Price Breaks** | `psrestful.part_price_array` on every cart line, decoration run-charge lines included |
+| Shopify Function **Quantity Price Breaks** | `psrestful.part_price_array` on every cart line, decoration run-charge and rush lines included |
 | Update Metafields (variant matching) | `psrestful.part_id`, `psrestful.extra_id` |
 | Product import (dedupe) | `psrestful.product_id`, `psrestful.supplier_code` |
 | Theme gallery integrations (custom) | `psrestful.gallery` (variant, gated; falls back to `product.media` when absent) |
@@ -566,7 +668,8 @@ These are the PromoSync settings (PromoSync > Shop Settings unless noted) that d
 | Native Shopify variant picker and theme swatch UI | Color option's `linkedMetafield` to `psrestful.color-swatches` metaobjects (`label`, `hex_color`). Custom themes read `product.metafields.psrestful["color-swatches"].value` directly |
 | Theme Blank/Sample purchase UI (custom) | `psrestful.blank_minimum_quantity`, `psrestful.blank_part_price_array`, `psrestful.sample_price` (gated trio) |
 | Theme list-price display (custom) | `psrestful.msrp` (variant) and `psrestful.msrp_min` (product); gated, opt-in; decimal in currency units, multiply by 100 before comparing with `variant.price` |
-| Theme decoration-pricing UI (custom) | Enriched `psrestful.location_decorations` `*VariantId` fields plus the canonical products' `psrestful.default_variant_id`, variant `psrestful.part_price_array` and `psrestful.setup_tier_array`. Not done by the shipped block; see `decoration-pricing.md` |
+| Theme decoration-pricing UI (custom) | Enriched `psrestful.location_decorations` `*VariantId` fields and `rushOptions`, plus the canonical products' `psrestful.default_variant_id`, variant `psrestful.part_price_array` and `psrestful.setup_tier_array`. Not done by the shipped block; see `decoration-pricing.md` |
+| Theme decoration details (custom) | `psrestful.ppc_decorations` (product, opt-in, Liquid only): imprint sizes, lead times, charge names and descriptions. Display only |
 
 ---
 

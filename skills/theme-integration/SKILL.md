@@ -16,7 +16,8 @@ Activate this skill when the user is doing any of the following:
 - Editing a Shopify theme that references `psrestful.*` or `mm-google-shopping.*` metafields
 - Adding, styling, or debugging PromoSync theme app blocks (tier pricing, location decorations, minimum quantity notice, pricing engine embed, volume pricing note)
 - Building custom Liquid that reads PromoSync tier pricing (`part_price_array`), decoration locations (`location_decorations`), or minimum quantities
-- Pricing decorations: turning the enriched `location_decorations` `*VariantId` fields into setup fees, run charges, extra-color and extra-location surcharges, and PMS-match upcharges, and adding the right cart lines (see `decoration-pricing.md`)
+- Pricing decorations: turning the enriched `location_decorations` `*VariantId` fields into setup fees, run charges, extra-color and extra-location surcharges, and PMS-match upcharges, offering optional rush production from `rushOptions`, and adding the right cart lines (see `decoration-pricing.md`)
+- Showing the supplier's full decoration data (imprint sizes, lead times, charge descriptions) from `psrestful.ppc_decorations`
 - Designing a product page or cart that must honor PromoSync minimum quantities or volume discounts
 - Building a product specs or features tab from supplier marketing points (`psrestful.marketing_points`)
 - Producing design briefs or mockups for PromoSync-driven UI with Figma, the Shopify theme editor, or an image generation tool
@@ -63,6 +64,8 @@ Rule of thumb: for any non-trivial task, open `metafields.md` first (to confirm 
 Read the file when the task touches the topic. Each line is a pointer, not a summary to act on.
 
 - **Decoration pricing** (setup, run, extra color, extra location, PMS match; one cart line per charge; the shipped block does not price anything): `decoration-pricing.md`.
+- **Rush decorations** (opt-in; offer only what `rushOptions` lists, one per-piece cart line at the product quantity, never list a Rush product's variants, don't use `rushLeadTime` for every option): `decoration-pricing.md`, section 8.
+- **Supplier decoration data** (`psrestful.ppc_decorations`, opt-in, Liquid only, List prices as text in the supplier's currency; for display, while `location_decorations` drives the cart): `metafields.md`, "`ppc_decorations` (product)".
 - **Blank / Decorated / Sample purchase modes** (gated trio, `properties[Configuration]`, Sample forces quantity 1, checkout charges Blank and Sample lines at the Shopify price today): `integration-patterns.md`, "Blank / Decorated / Sample purchase flows".
 - **Color swatches** (option-linked metaobjects; read `product.metafields.psrestful["color-swatches"]` with bracket access): `metafields.md`, "Color swatches".
 - **Configurable products** (kits and sets built from several part groups; use `psrestful.part_id`, never parse the SKU): `metafields.md`, "Configurable products".
